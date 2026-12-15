@@ -131,10 +131,23 @@ static void DLSwizzleURLCbDown(Class cls, SEL sel) {
     method_setImplementation(m, imp_implementationWithBlock(blk));
 }
 
-// ---- NSURLRequest / NSMutableURLRequest ------------------------------------
-static void DLSwizzleReqInit(Class cls) {
-    SEL sel = @selector(initWithURL:cachePolicy:timeoutInterval:);
-    Method m = class_getInstanceMethod(cls, sel); if (!DLClaimMethod(m)) return;
+// ---- NSURLRequest class factories + NSMutableURLRequest ----
+// NOTE: never swizzle init* methods with imp_implementationWithBlock under ARC:
+// they follow the ns_consumes_self / +1 return convention which a plain block
+// does not honour -> over-release / crash. Class factory methods return +0 and
+// are fully block-compatible, so we redirect them instead.
+static void DLSwizzleClassReq1(Class cls, SEL sel) {
+    if (cls == Nil) return;
+    Method m = class_getClassMethod(cls, sel); if (!DLClaimMethod(m)) return;
+    IMP orig = method_getImplementation(m);
+    id blk = ^id(id s, NSURL *u) {
+        return ((id (*)(id, SEL, NSURL *))orig)(s, sel, DLRewriteURL(u));
+    };
+    method_setImplementation(m, imp_implementationWithBlock(blk));
+}
+static void DLSwizzleClassReq3(Class cls, SEL sel) {
+    if (cls == Nil) return;
+    Method m = class_getClassMethod(cls, sel); if (!DLClaimMethod(m)) return;
     IMP orig = method_getImplementation(m);
     id blk = ^id(id s, NSURL *u, NSURLRequestCachePolicy p, NSTimeInterval t) {
         return ((id (*)(id, SEL, NSURL *, NSURLRequestCachePolicy, NSTimeInterval))orig)(s, sel, DLRewriteURL(u), p, t);
@@ -142,6 +155,7 @@ static void DLSwizzleReqInit(Class cls) {
     method_setImplementation(m, imp_implementationWithBlock(blk));
 }
 static void DLSwizzleSetURL(Class cls) {
+    if (cls == Nil) return;
     SEL sel = @selector(setURL:);
     Method m = class_getInstanceMethod(cls, sel); if (!DLClaimMethod(m)) return;
     IMP orig = method_getImplementation(m);
@@ -174,7 +188,9 @@ __attribute__((constructor)) static void DLRedirectInit(void) {
             DLSwizzleURL1(c, @selector(downloadTaskWithURL:));
             DLSwizzleURLCbDown(c, @selector(downloadTaskWithURL:completionHandler:));
         }
-        DLSwizzleReqInit(objc_getClass("NSURLRequest"));
+        Class reqCls = objc_getClass("NSURLRequest");
+        DLSwizzleClassReq1(reqCls, @selector(requestWithURL:));
+        DLSwizzleClassReq3(reqCls, @selector(requestWithURL:cachePolicy:timeoutInterval:));
         DLSwizzleSetURL(objc_getClass("NSMutableURLRequest"));
     });
 }
